@@ -54,6 +54,9 @@ interface CheckInEventDao {
     @Query("SELECT * FROM check_in_events ORDER BY occurredAtEpochMillis DESC")
     suspend fun getAllIncludingDeleted(): List<CheckInEventEntity>
 
+    @Query("SELECT * FROM check_in_events WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<String>): List<CheckInEventEntity>
+
     @Upsert
     suspend fun upsert(event: CheckInEventEntity)
 

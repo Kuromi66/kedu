@@ -45,6 +45,12 @@ class UpdateManagerTest {
             authorization: String,
         ): com.pulse.checkin.data.cloud.MetaResponse =
             com.pulse.checkin.data.cloud.MetaResponse(serverTime = 0L)
+
+        override suspend fun eventSyncMeta(
+            authorization: String,
+            body: com.pulse.checkin.data.cloud.EventMetaRequest,
+        ): com.pulse.checkin.data.cloud.EventMetaResponse =
+            com.pulse.checkin.data.cloud.EventMetaResponse(serverTime = 0L)
     }
 
     private class FakeStore : UpdateStateStore {

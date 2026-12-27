@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -44,7 +45,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.pulse.checkin.BuildConfig
-import com.pulse.checkin.data.cloud.SyncError
 import com.pulse.checkin.domain.model.Habit
 import com.pulse.checkin.domain.model.AppLanguage
 import com.pulse.checkin.domain.model.ThemeMode
@@ -55,9 +55,9 @@ import com.pulse.checkin.ui.components.PulseActionIcon
 import com.pulse.checkin.ui.components.PulseIconKind
 import com.pulse.checkin.ui.components.ScreenHeader
 import com.pulse.checkin.ui.i18n.LocalPulseStrings
-import com.pulse.checkin.ui.i18n.PulseStrings
 import com.pulse.checkin.ui.SyncUiState
 import com.pulse.checkin.ui.util.toPulseColor
+import com.pulse.checkin.ui.util.toUserMessage
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -70,6 +70,7 @@ fun SettingsScreen(
     notificationsGranted: Boolean,
     archivedHabits: List<Habit>,
     syncState: SyncUiState,
+    listState: LazyListState,
     onLogin: (email: String, password: String) -> Unit,
     onRegister: (email: String, password: String) -> Unit,
     onLogout: () -> Unit,
@@ -83,6 +84,7 @@ fun SettingsScreen(
     onCheckUpdate: () -> Unit,
     onRestoreHabit: (String) -> Unit,
     onDeleteHabitPermanently: (String) -> Unit,
+    onOpenSyncRecords: () -> Unit,
 ) {
     val strings = LocalPulseStrings.current
     val compactLayout = LocalConfiguration.current.screenWidthDp <= 360
@@ -93,6 +95,7 @@ fun SettingsScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(title = strings.settingsTitle, compactLayout = compactLayout)
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(
                 start = horizontalPadding,
@@ -186,64 +189,57 @@ fun SettingsScreen(
             }
             item {
                 GlassCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f))
-                            .clickable { showArchived = true }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.archivedHabits,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = strings.archivedHabitsDesc,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        PulseActionIcon(
-                            kind = PulseIconKind.Records,
-                            color = MaterialTheme.colorScheme.primary,
-                            compactLayout = compactLayout,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
-            item {
-                GlassCard {
                     SettingsSectionHeader(
-                        title = strings.notifications,
-                        icon = PulseIconKind.Bell,
+                        title = strings.recordsAndNotifications,
+                        icon = PulseIconKind.Records,
                         compactLayout = compactLayout,
-                        trailing = {
-                            Text(
-                                text = if (notificationsGranted) strings.enabled else strings.disabled,
-                                color = if (notificationsGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        },
                     )
                     Spacer(modifier = Modifier.height(if (compactLayout) 12.dp else 14.dp))
-                    Button(
-                        onClick = onRequestNotificationPermission,
-                        enabled = !notificationsGranted,
-                        shape = RoundedCornerShape(18.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(if (compactLayout) 22.dp else 24.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
                     ) {
-                        SettingsButtonContent(
-                            text = if (notificationsGranted) strings.enabled else strings.enableNotifications,
-                            icon = PulseIconKind.Bell,
-                            color = MaterialTheme.colorScheme.onPrimary,
+                        SettingsEntryRow(
+                            title = strings.archivedHabits,
+                            description = strings.archivedHabitsDesc,
+                            icon = PulseIconKind.Collapse,
                             compactLayout = compactLayout,
+                            onClick = { showArchived = true },
+                        )
+                        SettingsEntryDivider(compactLayout)
+                        SettingsEntryRow(
+                            title = strings.syncRecordsEntry,
+                            description = strings.syncRecordsEntryDesc,
+                            icon = PulseIconKind.Upload,
+                            compactLayout = compactLayout,
+                            onClick = onOpenSyncRecords,
+                        )
+                        SettingsEntryDivider(compactLayout)
+                        SettingsEntryRow(
+                            title = strings.notifications,
+                            description = if (notificationsGranted) strings.enabled else strings.disabled,
+                            icon = PulseIconKind.Bell,
+                            compactLayout = compactLayout,
+                            onClick = if (notificationsGranted) null else onRequestNotificationPermission,
+                            trailing = {
+                                if (notificationsGranted) {
+                                    PulseActionIcon(
+                                        kind = PulseIconKind.Check,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        compactLayout = compactLayout,
+                                        modifier = Modifier.size(if (compactLayout) 18.dp else 20.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        text = strings.enableNotifications,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            },
                         )
                     }
                 }
@@ -497,7 +493,7 @@ private fun AccountSection(
         syncState.authError?.let { error ->
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = error.toSyncMessage(strings),
+                text = error.toUserMessage(strings),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -550,7 +546,7 @@ private fun AccountSection(
         syncState.syncError?.let { error ->
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = error.toSyncMessage(strings),
+                text = error.toUserMessage(strings),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -576,12 +572,73 @@ private fun formatSyncTime(epochMillis: Long): String {
         .format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
 }
 
-private fun SyncError.toSyncMessage(strings: PulseStrings): String = when (this) {
-    SyncError.INVALID_CREDENTIALS -> strings.loginFailed
-    SyncError.EMAIL_TAKEN -> strings.emailRegistered
-    SyncError.INVALID_INPUT -> strings.invalidInput
-    SyncError.NETWORK -> strings.networkUnavailable
-    SyncError.UNKNOWN -> strings.unknownError
+@Composable
+private fun SettingsEntryRow(
+    title: String,
+    description: String,
+    icon: PulseIconKind,
+    compactLayout: Boolean,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = onClick != null) { onClick?.invoke() }
+            .padding(
+                horizontal = if (compactLayout) 14.dp else 16.dp,
+                vertical = if (compactLayout) 12.dp else 14.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(if (compactLayout) 34.dp else 38.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            PulseActionIcon(
+                kind = icon,
+                color = MaterialTheme.colorScheme.primary,
+                compactLayout = compactLayout,
+                modifier = Modifier.size(if (compactLayout) 18.dp else 20.dp),
+            )
+        }
+        Spacer(modifier = Modifier.size(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (trailing != null) {
+            Spacer(modifier = Modifier.size(8.dp))
+            trailing()
+        } else {
+            PulseActionIcon(
+                kind = PulseIconKind.ArrowRight,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                compactLayout = compactLayout,
+                modifier = Modifier.size(if (compactLayout) 18.dp else 20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsEntryDivider(compactLayout: Boolean) {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = if (compactLayout) 14.dp else 16.dp),
+        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f),
+    )
 }
 
 @Composable

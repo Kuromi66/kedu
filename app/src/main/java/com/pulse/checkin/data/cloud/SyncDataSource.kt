@@ -11,6 +11,7 @@ interface SyncDataSource {
     suspend fun getAllHabits(): List<HabitEntity>
     suspend fun upsertHabits(habits: List<HabitEntity>)
     suspend fun getAllEventsIncludingDeleted(): List<CheckInEventEntity>
+    suspend fun getEventsByIds(ids: List<String>): List<CheckInEventEntity>
     suspend fun upsertEvents(events: List<CheckInEventEntity>)
     suspend fun getAllDayEvents(): List<DayEventEntity>
     suspend fun upsertDayEvents(events: List<DayEventEntity>)
@@ -31,6 +32,8 @@ class RoomSyncDataSource(
     }
 
     override suspend fun getAllEventsIncludingDeleted(): List<CheckInEventEntity> = eventDao.getAllIncludingDeleted()
+
+    override suspend fun getEventsByIds(ids: List<String>): List<CheckInEventEntity> = eventDao.getByIds(ids)
 
     override suspend fun upsertEvents(events: List<CheckInEventEntity>) {
         if (events.isNotEmpty()) {

@@ -16,6 +16,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +69,7 @@ import com.pulse.checkin.ui.screen.HistoryScreen
 import com.pulse.checkin.ui.screen.DayEventsScreen
 import com.pulse.checkin.ui.screen.SettingsScreen
 import com.pulse.checkin.ui.screen.StatsScreen
+import com.pulse.checkin.ui.screen.SyncRecordsScreen
 import com.pulse.checkin.ui.screen.TodayScreen
 import com.pulse.checkin.ui.i18n.LocalPulseStrings
 import com.pulse.checkin.ui.i18n.rememberPulseStrings
@@ -83,6 +86,7 @@ fun PulseApp(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val syncUiState by viewModel.syncUiState.collectAsStateWithLifecycle()
+    val syncRecordsUiState by viewModel.syncRecordsUiState.collectAsStateWithLifecycle()
     val updateUiState by viewModel.updateUiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -103,6 +107,14 @@ fun PulseApp(
     val editorVisible = editorDraft != null
     var dayEventEditorDraft by remember { mutableStateOf<DayEventDraft?>(null) }
     var pendingCheckInHabitIdState by remember { mutableStateOf(pendingCheckInHabitId) }
+    var showSyncRecords by rememberSaveable { mutableStateOf(false) }
+    val settingsListState = rememberLazyListState()
+
+    LaunchedEffect(uiState.selectedTab) {
+        if (uiState.selectedTab != AppTab.SETTINGS) {
+            showSyncRecords = false
+        }
+    }
 
     LaunchedEffect(pendingCheckInHabitId) {
         pendingCheckInHabitIdState = pendingCheckInHabitId
@@ -235,36 +247,49 @@ fun PulseApp(
                                     onBackToCurrentYear = viewModel::backToCurrentStatsYear,
                                     onSelectHabit = viewModel::selectStatsHabit,
                                 )
-                                AppTab.SETTINGS -> SettingsScreen(
-                                    themeMode = uiState.preferences.themeMode,
-                                    appLanguage = uiState.preferences.appLanguage,
-                                    notificationsGranted = notificationsGranted,
-                                    archivedHabits = uiState.archivedHabits,
-                                    syncState = syncUiState,
-                                    onLogin = viewModel::login,
-                                    onRegister = viewModel::register,
-                                    onLogout = viewModel::logout,
-                                    onSyncNow = viewModel::syncNow,
-                                    onThemeModeChange = viewModel::setThemeMode,
-                                    onAppLanguageChange = viewModel::setAppLanguage,
-                                    onRequestNotificationPermission = {
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        }
-                                    },
-                                    onExportData = {
-                                        exportLauncher.launch("pulse-backup-${LocalDate.now()}.json")
-                                    },
-                                    onImportData = {
-                                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                    },
-                                    onExportCsv = {
-                                        csvLauncher.launch("pulse-checkins-${LocalDate.now()}.csv")
-                                    },
-                                    onCheckUpdate = viewModel::checkForUpdate,
-                                    onRestoreHabit = viewModel::restoreHabit,
-                                    onDeleteHabitPermanently = viewModel::deleteHabitPermanently,
-                                )
+                                AppTab.SETTINGS -> if (showSyncRecords) {
+                                    SyncRecordsScreen(
+                                        records = uiState.events,
+                                        habits = uiState.habits + uiState.archivedHabits,
+                                        statusState = syncRecordsUiState,
+                                        onBack = { showSyncRecords = false },
+                                        onLoadStatuses = viewModel::refreshSyncRecordStatuses,
+                                        onSyncEvent = viewModel::syncEventRecord,
+                                    )
+                                } else {
+                                    SettingsScreen(
+                                        themeMode = uiState.preferences.themeMode,
+                                        appLanguage = uiState.preferences.appLanguage,
+                                        notificationsGranted = notificationsGranted,
+                                        archivedHabits = uiState.archivedHabits,
+                                        syncState = syncUiState,
+                                        listState = settingsListState,
+                                        onLogin = viewModel::login,
+                                        onRegister = viewModel::register,
+                                        onLogout = viewModel::logout,
+                                        onSyncNow = viewModel::syncNow,
+                                        onThemeModeChange = viewModel::setThemeMode,
+                                        onAppLanguageChange = viewModel::setAppLanguage,
+                                        onRequestNotificationPermission = {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                        },
+                                        onExportData = {
+                                            exportLauncher.launch("pulse-backup-${LocalDate.now()}.json")
+                                        },
+                                        onImportData = {
+                                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        },
+                                        onExportCsv = {
+                                            csvLauncher.launch("pulse-checkins-${LocalDate.now()}.csv")
+                                        },
+                                        onCheckUpdate = viewModel::checkForUpdate,
+                                        onRestoreHabit = viewModel::restoreHabit,
+                                        onDeleteHabitPermanently = viewModel::deleteHabitPermanently,
+                                        onOpenSyncRecords = { showSyncRecords = true },
+                                    )
+                                }
                                 AppTab.DAY_EVENTS -> DayEventsScreen(
                                     dayEvents = uiState.dayEvents,
                                     onAdd = { dayEventEditorDraft = DayEventDraft() },

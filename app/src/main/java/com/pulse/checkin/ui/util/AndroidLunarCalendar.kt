@@ -9,8 +9,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 object AndroidLunarCalendar : LunarCalendar {
-    private const val EPOCH_OFFSET = 2637
-
     override fun toLunar(gregorian: LocalDate): LunarDate {
         val millis = gregorian.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val cc = ChineseCalendar().apply {
@@ -41,10 +39,10 @@ object AndroidLunarCalendar : LunarCalendar {
     private fun convert(year: Int, month: Int, day: Int, leap: Boolean): LocalDate {
         val cc = ChineseCalendar().apply {
             clear()
-            set(ChineseCalendar.EXTENDED_YEAR, year + EPOCH_OFFSET)
+            set(ChineseCalendar.EXTENDED_YEAR, year)
             set(ChineseCalendar.MONTH, month - 1)
-            set(ChineseCalendar.DAY_OF_MONTH, day)
             set(ChineseCalendar.IS_LEAP_MONTH, if (leap) 1 else 0)
+            set(ChineseCalendar.DAY_OF_MONTH, day)
             set(Calendar.HOUR_OF_DAY, 12)
         }
         return Instant.ofEpochMilli(cc.timeInMillis)

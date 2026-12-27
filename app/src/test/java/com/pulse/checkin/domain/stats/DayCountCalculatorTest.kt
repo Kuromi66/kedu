@@ -125,6 +125,27 @@ class DayCountCalculatorTest {
     }
 
     @Test
+    fun `lunar month 12 in january uses occurrence from previous lunar year`() {
+        val boundaryLunar = object : LunarCalendar {
+            override fun toLunar(gregorian: LocalDate): LunarDate = LunarDate(1, 1)
+
+            override fun toGregorian(year: Int, lunar: LunarDate): LocalDate =
+                LocalDate.of(year + 1, 2, 2)
+        }
+        val ev = event(
+            date = LocalDate.of(2000, 1, 1),
+            repeatsYearly = true,
+            calendarType = CalendarType.LUNAR,
+            lunarMonth = 12,
+            lunarDay = 15,
+        )
+        val result = DayCountCalculator.compute(ev, LocalDate.of(2026, 1, 10), boundaryLunar)
+        assertEquals(DayCountResult.DaysUntil(23), result)
+        val progress = DayCountCalculator.progress(ev, LocalDate.of(2026, 1, 10), boundaryLunar)
+        assertEquals(342f / 365f, progress!!, 0.01f)
+    }
+
+    @Test
     fun `sort places upcoming before past`() {
         val past = event(today.minusDays(3))
         val soon = event(today.plusDays(2))

@@ -2,8 +2,10 @@
 // 流程：先落库客户端推送（LWW），再返回该用户自 since 以来的全部变更；
 // 若请求带 fetchIds（对帐补拉），则只返回指定 id 的最新正文，避免全量回显
 import { authenticate } from './auth';
+import { D1_MAX_BOUND_PARAMS } from './constants';
 import {
   fetchChangedRecords,
+  fetchEventsMetaByIds,
   fetchRecordMeta,
   fetchRecordsByIds,
   upsertDayEvents,
@@ -64,4 +66,15 @@ export async function handleSyncMeta(request: Request, env: Env): Promise<Respon
   if (!userId) return error('Unauthorized', 401);
   const meta = await fetchRecordMeta(env, userId);
   return json({ serverTime: Date.now(), ...meta });
+}
+
+// POST /sync/meta/events 处理器：按 id 集合返回当前用户未删除打卡记录的轻量摘要，
+// 供同步记录页分页查询状态，单次请求绑定参数受 D1 上限约束
+export async function handleEventSyncMeta(request: Request, env: Env): Promise<Response> {
+  const userId = await authenticate(request, env);
+  if (!userId) return error('Unauthorized', 401);
+  const body = await readJson(request);
+  const ids = sanitizeIds(body.ids).slice(0, D1_MAX_BOUND_PARAMS - 1);
+  const events = await fetchEventsMetaByIds(env, userId, ids);
+  return json({ serverTime: Date.now(), events });
 }

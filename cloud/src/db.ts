@@ -1,7 +1,7 @@
 // 数据库访问层：封装 D1 的全部 SQL 语句
 // 约定：同步采用单条记录 Last-Write-Wins（LWW），即 updated_at 大者胜；
 // first_seen_at 用于登录后首次同步，保证云端已有但本地从未见过的记录也能被拉回
-import { BATCH_LIMIT, DELETED_RETENTION_MS, SESSION_MAX_PER_USER } from './constants';
+import { D1_MAX_BOUND_PARAMS, DELETED_RETENTION_MS, SESSION_MAX_PER_USER } from './constants';
 import type { Env } from './types';
 import type { DayEventRecord, EventRecord, HabitRecord } from './validation';
 
@@ -121,8 +121,9 @@ export async function upsertHabits(
   firstSeenAt: number,
 ): Promise<void> {
   const COLUMNS = 16;
-  for (let index = 0; index < habits.length; index += BATCH_LIMIT) {
-    const chunk = habits.slice(index, index + BATCH_LIMIT);
+  const rowsPerChunk = Math.max(1, Math.floor(D1_MAX_BOUND_PARAMS / COLUMNS));
+  for (let index = 0; index < habits.length; index += rowsPerChunk) {
+    const chunk = habits.slice(index, index + rowsPerChunk);
     await env.DB.prepare(
       `INSERT INTO habits
          (id, user_id, name, color_argb, glyph, sort_order, reminder_enabled, reminder_hour,
@@ -177,8 +178,9 @@ export async function upsertEvents(
   const validHabitIds = new Set(habitRows.map((row) => row.id));
   const accepted = events.filter((event) => validHabitIds.has(event.habitId));
   const COLUMNS = 10;
-  for (let index = 0; index < accepted.length; index += BATCH_LIMIT) {
-    const chunk = accepted.slice(index, index + BATCH_LIMIT);
+  const rowsPerChunk = Math.max(1, Math.floor(D1_MAX_BOUND_PARAMS / COLUMNS));
+  for (let index = 0; index < accepted.length; index += rowsPerChunk) {
+    const chunk = accepted.slice(index, index + rowsPerChunk);
     await env.DB.prepare(
       `INSERT INTO events
          (id, user_id, habit_id, occurred_at, local_date, is_backfilled, deleted_at, updated_at,
@@ -230,8 +232,9 @@ export async function upsertDayEvents(
   firstSeenAt: number,
 ): Promise<void> {
   const COLUMNS = 18;
-  for (let index = 0; index < dayEvents.length; index += BATCH_LIMIT) {
-    const chunk = dayEvents.slice(index, index + BATCH_LIMIT);
+  const rowsPerChunk = Math.max(1, Math.floor(D1_MAX_BOUND_PARAMS / COLUMNS));
+  for (let index = 0; index < dayEvents.length; index += rowsPerChunk) {
+    const chunk = dayEvents.slice(index, index + rowsPerChunk);
     await env.DB.prepare(
       `INSERT INTO day_events
          (id, user_id, name, event_date, repeats_monthly, repeats_yearly, note, sort_order, calendar_type,
@@ -445,13 +448,33 @@ export async function fetchRecordMeta(
   return { habits: map(habitRows), events: map(eventRows), dayEvents: map(dayEventRows) };
 }
 
+// 按 id 集合返回当前用户未删除打卡记录的轻量摘要（id + updatedAt），
+// 供同步记录页按页查询状态，避免每次刷新返回全量数据
+export async function fetchEventsMetaByIds(
+  env: Env,
+  userId: string,
+  ids: string[],
+): Promise<RecordMeta[]> {
+  const rows: RecordMeta[] = [];
+  for (const chunk of chunkIds(ids)) {
+    const { results } = await env.DB.prepare(
+      `SELECT id, updated_at FROM events
+       WHERE user_id = ? AND deleted_at IS NULL AND id IN (${idPlaceholders(chunk.length)})`,
+    )
+      .bind(userId, ...chunk)
+      .all<MetaRow>();
+    rows.push(...results.map((row) => ({ id: row.id, updatedAtEpochMillis: row.updated_at })));
+  }
+  return rows;
+}
+
 // 生成 SQL 占位符串（?, ?, ...）
 function idPlaceholders(count: number): string {
   return new Array(count).fill('?').join(',');
 }
 
 // 按 id 集合返回最新正文（含墓碑）。对帐用：只补「服务端更新/本地缺失」项，避免全量回显。
-// D1 单条语句绑定参数有限，按 BATCH_LIMIT 切片分批查询
+// D1 单条语句绑定参数上限 100，按 MAX_BOUND_PARAMS 预留 user_id 后切片分批查询
 export async function fetchRecordsByIds(
   env: Env,
   userId: string,
@@ -506,11 +529,12 @@ function valuePlaceholders(rows: number, columns: number): string {
   return new Array(rows).fill(row).join(',');
 }
 
-// 将 id 数组按 BATCH_LIMIT 切片（对帐补拉时避免单条 SQL 占位符过多）
+// 将 id 数组切片（IN 查询另有 user_id 一个占位符，需预留 1 个参数名额）
 function chunkIds(ids: string[]): string[][] {
+  const maxIds = Math.max(1, D1_MAX_BOUND_PARAMS - 1);
   const chunks: string[][] = [];
-  for (let index = 0; index < ids.length; index += BATCH_LIMIT) {
-    chunks.push(ids.slice(index, index + BATCH_LIMIT));
+  for (let index = 0; index < ids.length; index += maxIds) {
+    chunks.push(ids.slice(index, index + maxIds));
   }
   return chunks;
 }

@@ -64,8 +64,10 @@ class SyncManagerTest {
     private class FakeApi(
         var syncResponse: SyncResponse = SyncResponse(serverTime = 3_000L),
         var metaResponse: MetaResponse = MetaResponse(serverTime = 3_000L),
+        var eventMetaResponse: EventMetaResponse = EventMetaResponse(serverTime = 3_000L),
     ) : CloudApi {
         var lastRequest: SyncRequest? = null
+        var lastEventMetaRequest: EventMetaRequest? = null
         var lastAuth: AuthRequest? = null
         var lastAuthHeader: String? = null
 
@@ -96,6 +98,12 @@ class SyncManagerTest {
             lastAuthHeader = authorization
             return metaResponse
         }
+
+        override suspend fun eventSyncMeta(authorization: String, body: EventMetaRequest): EventMetaResponse {
+            lastAuthHeader = authorization
+            lastEventMetaRequest = body
+            return eventMetaResponse
+        }
     }
 
     private class FakeDataSource(
@@ -113,6 +121,9 @@ class SyncManagerTest {
         }
 
         override suspend fun getAllEventsIncludingDeleted(): List<CheckInEventEntity> = events.toList()
+
+        override suspend fun getEventsByIds(ids: List<String>): List<CheckInEventEntity> =
+            events.filter { it.id in ids }
 
         override suspend fun upsertEvents(events: List<CheckInEventEntity>) {
             events.forEach { event ->
@@ -311,6 +322,86 @@ class SyncManagerTest {
     }
 
     @Test
+    fun `fetch event sync statuses compares server meta with local versions`() = runBlocking {
+        val session = FakeSession()
+        val dataSource = FakeDataSource(
+            events = mutableListOf(
+                event(id = "e-synced", habitId = "h-1", updatedAt = 1_000L),
+                event(id = "e-old-server", habitId = "h-1", updatedAt = 2_000L),
+                event(id = "e-missing", habitId = "h-1", updatedAt = 1_500L),
+                event(id = "e-server-newer", habitId = "h-1", updatedAt = 1_000L),
+            ),
+        )
+        val api = FakeApi(
+            eventMetaResponse = EventMetaResponse(
+                serverTime = 4_000L,
+                events = listOf(
+                    RecordMeta(id = "e-synced", updatedAtEpochMillis = 1_000L),
+                    RecordMeta(id = "e-old-server", updatedAtEpochMillis = 1_500L),
+                    RecordMeta(id = "e-server-newer", updatedAtEpochMillis = 2_000L),
+                ),
+            ),
+        )
+        val manager = SyncManager(api, session, dataSource, fakeClock)
+
+        val outcome = manager.fetchEventSyncStatuses(
+            listOf("e-synced", "e-old-server", "e-missing", "e-server-newer"),
+        )
+
+        assertIs<EventSyncStatusOutcome.Success>(outcome)
+        assertEquals("Bearer token-1", api.lastAuthHeader)
+        assertEquals(
+            listOf("e-synced", "e-old-server", "e-missing", "e-server-newer"),
+            api.lastEventMetaRequest?.ids,
+        )
+        assertEquals(true, outcome.statuses["e-synced"])
+        assertEquals(false, outcome.statuses["e-old-server"])
+        assertEquals(false, outcome.statuses["e-missing"])
+        assertEquals(true, outcome.statuses["e-server-newer"])
+    }
+
+    @Test
+    fun `fetch event sync statuses returns signed out without token`() = runBlocking {
+        val session = FakeSession().apply { clearSession() }
+        val manager = SyncManager(FakeApi(), session, FakeDataSource(), fakeClock)
+
+        assertEquals(EventSyncStatusOutcome.SignedOut, manager.fetchEventSyncStatuses(listOf("e-1")))
+    }
+
+    @Test
+    fun `sync event uploads only target event and its habit`() = runBlocking {
+        val session = FakeSession()
+        val dataSource = FakeDataSource(
+            habits = mutableListOf(
+                habit(id = "h-1", updatedAt = 1_500L),
+                habit(id = "h-2", updatedAt = 1_500L),
+            ),
+            events = mutableListOf(
+                event(id = "e-target", habitId = "h-1", updatedAt = 1_500L),
+                event(id = "e-other", habitId = "h-2", updatedAt = 1_600L),
+            ),
+        )
+        val api = FakeApi(syncResponse = SyncResponse(serverTime = 3_000L))
+        val manager = SyncManager(api, session, dataSource, fakeClock)
+
+        val outcome = manager.syncEvent("e-target")
+
+        assertIs<SyncOutcome.Success>(outcome)
+        assertEquals(listOf("h-1"), api.lastRequest?.habits?.map { it.id })
+        assertEquals(listOf("e-target"), api.lastRequest?.events?.map { it.id })
+        assertTrue(api.lastRequest?.dayEvents?.isEmpty() == true)
+        assertEquals(3_000L, session.currentWatermark())
+    }
+
+    @Test
+    fun `sync event returns signed out without token`() = runBlocking {
+        val session = FakeSession().apply { clearSession() }
+        val manager = SyncManager(FakeApi(), session, FakeDataSource(), fakeClock)
+
+        assertEquals(SyncOutcome.SignedOut, manager.syncEvent("e-1"))
+    }
+
+    @Test
     fun `login saves session and resets watermark for full merge`() = runBlocking {
         val session = FakeSession()
         val manager = SyncManager(FakeApi(), session, FakeDataSource(), fakeClock)
@@ -372,6 +463,8 @@ class SyncManagerTest {
             override suspend fun logout(authorization: String): Response<Unit> = Response.success(Unit)
             override suspend fun sync(authorization: String, body: SyncRequest): SyncResponse = error("unused")
             override suspend fun syncMeta(authorization: String): MetaResponse = MetaResponse(serverTime = 0L)
+            override suspend fun eventSyncMeta(authorization: String, body: EventMetaRequest): EventMetaResponse =
+                EventMetaResponse(serverTime = 0L)
         }
         val manager = SyncManager(failingApi, FakeSession(), FakeDataSource(), fakeClock)
 
@@ -394,6 +487,8 @@ class SyncManagerTest {
                 )
             }
             override suspend fun syncMeta(authorization: String): MetaResponse = MetaResponse(serverTime = 0L)
+            override suspend fun eventSyncMeta(authorization: String, body: EventMetaRequest): EventMetaResponse =
+                EventMetaResponse(serverTime = 0L)
         }
         val manager = SyncManager(failingApi, FakeSession(), FakeDataSource(), fakeClock)
 
@@ -413,6 +508,8 @@ class SyncManagerTest {
             override suspend fun logout(authorization: String): Response<Unit> = throw RuntimeException("network down")
             override suspend fun sync(authorization: String, body: SyncRequest): SyncResponse = error("unused")
             override suspend fun syncMeta(authorization: String): MetaResponse = MetaResponse(serverTime = 0L)
+            override suspend fun eventSyncMeta(authorization: String, body: EventMetaRequest): EventMetaResponse =
+                EventMetaResponse(serverTime = 0L)
         }
         val manager = SyncManager(failingApi, session, FakeDataSource(), fakeClock)
 

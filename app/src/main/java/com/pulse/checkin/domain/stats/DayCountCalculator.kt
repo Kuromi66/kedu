@@ -82,11 +82,13 @@ object DayCountCalculator {
         val month = event.lunarMonth ?: event.date.monthValue
         val day = event.lunarDay ?: event.date.dayOfMonth
         val lunarDate = LunarDate(month, day, event.lunarLeap)
-        var candidate = lunar.toGregorian(today.year, lunarDate)
-        if (candidate.isBefore(today)) {
-            candidate = lunar.toGregorian(today.year + 1, lunarDate)
+        val candidates = (today.year - 1..today.year + 1).map { year ->
+            lunar.toGregorian(year, lunarDate)
         }
-        return candidate
+        return candidates
+            .filter { !it.isBefore(today) }
+            .minOrNull()
+            ?: lunar.toGregorian(today.year + 1, lunarDate)
     }
 
     private fun lastOccurrence(event: DayEvent, next: LocalDate, lunar: LunarCalendar): LocalDate {
@@ -104,7 +106,12 @@ object DayCountCalculator {
             CalendarType.LUNAR -> {
                 val month = event.lunarMonth ?: event.date.monthValue
                 val day = event.lunarDay ?: event.date.dayOfMonth
-                lunar.toGregorian(next.year - 1, LunarDate(month, day, event.lunarLeap))
+                val lunarDate = LunarDate(month, day, event.lunarLeap)
+                (next.year - 2..next.year)
+                    .map { year -> lunar.toGregorian(year, lunarDate) }
+                    .filter { it.isBefore(next) }
+                    .maxOrNull()
+                    ?: next.minusDays(1)
             }
         }
     }

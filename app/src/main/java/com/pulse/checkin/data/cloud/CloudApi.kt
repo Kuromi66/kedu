@@ -42,6 +42,12 @@ interface CloudApi {
 
     @POST("sync/meta")
     suspend fun syncMeta(@Header("Authorization") authorization: String): MetaResponse
+
+    @POST("sync/meta/events")
+    suspend fun eventSyncMeta(
+        @Header("Authorization") authorization: String,
+        @Body body: EventMetaRequest,
+    ): EventMetaResponse
 }
 
 object CloudApiFactory {

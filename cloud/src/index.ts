@@ -4,7 +4,7 @@ import { handleLogin, handleLogout, handleRegister } from './auth';
 import { CORS_HEADERS, VERSION_MANIFEST } from './constants';
 import { purgeDeletedRecords } from './db';
 import { error, HttpError, json } from './http';
-import { handleSync, handleSyncMeta } from './sync';
+import { handleEventSyncMeta, handleSync, handleSyncMeta } from './sync';
 import type { Env } from './types';
 
 export type { Env };
@@ -42,6 +42,10 @@ export default {
       // 同步对帐：轻量摘要，供客户端校验与补拉
       if (url.pathname === '/sync/meta' && request.method === 'POST') {
         return await handleSyncMeta(request, env);
+      }
+      // 同步记录页：按 id 集合查询打卡记录状态摘要
+      if (url.pathname === '/sync/meta/events' && request.method === 'POST') {
+        return await handleEventSyncMeta(request, env);
       }
       return error('Not found', 404);
     } catch (err) {

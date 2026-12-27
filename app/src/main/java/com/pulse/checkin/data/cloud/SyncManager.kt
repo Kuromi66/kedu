@@ -10,6 +10,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
 
+private const val STATUS_IDS_CHUNK_SIZE = 90
+
 class SyncManager(
     private val api: CloudApi,
     private val session: SyncSessionStore,
@@ -88,21 +90,7 @@ class SyncManager(
                         dayEvents = pushDayEvents,
                     ),
                 )
-                val now = System.currentTimeMillis()
-                session.clockOffsetMillis = response.serverTime - now
-                if (response.habits.isNotEmpty()) {
-                    dataSource.upsertHabits(response.habits.map { it.toEntity() })
-                }
-                if (response.events.isNotEmpty()) {
-                    dataSource.upsertEvents(response.events.map { it.toEntity() })
-                }
-                if (response.dayEvents.isNotEmpty()) {
-                    dataSource.upsertDayEvents(response.dayEvents.map { it.toEntity() })
-                }
-                session.saveSyncState(
-                    watermark = response.serverTime,
-                    lastSyncAtEpochMillis = now,
-                )
+                applySyncResponse(response)
                 SyncOutcome.Success(
                     pulledHabits = response.habits.size,
                     pulledEvents = response.events.size,
@@ -111,6 +99,86 @@ class SyncManager(
             } catch (exception: Exception) {
                 SyncOutcome.Failure(exception.toSyncError())
             }
+        }
+    }
+
+    // 单条记录手动同步：只上传目标打卡记录及其所属习惯，避免习惯缺失时被服务端拒绝
+    suspend fun syncEvent(eventId: String): SyncOutcome = withContext(ioDispatcher) {
+        syncMutex.withLock {
+            val token = session.currentToken()
+            if (token.isNullOrBlank()) {
+                return@withLock SyncOutcome.SignedOut
+            }
+            try {
+                val event = dataSource.getAllEventsIncludingDeleted().firstOrNull { it.id == eventId }
+                    ?: return@withLock SyncOutcome.Failure(SyncError.INVALID_INPUT)
+                val habit = dataSource.getAllHabits().firstOrNull { it.id == event.habitId }
+                val response = api.sync(
+                    authorization = "Bearer $token",
+                    body = SyncRequest(
+                        since = session.currentWatermark(),
+                        habits = listOfNotNull(habit?.toDto()),
+                        events = listOf(event.toDto()),
+                        dayEvents = emptyList(),
+                    ),
+                )
+                applySyncResponse(response)
+                SyncOutcome.Success(
+                    pulledHabits = response.habits.size,
+                    pulledEvents = response.events.size,
+                    pulledDayEvents = response.dayEvents.size,
+                )
+            } catch (exception: Exception) {
+                SyncOutcome.Failure(exception.toSyncError())
+            }
+        }
+    }
+
+    // 实时对比服务端摘要与本地打卡记录版本，仅查询指定 id，避免全量返回
+    suspend fun fetchEventSyncStatuses(eventIds: List<String>): EventSyncStatusOutcome = withContext(ioDispatcher) {
+        syncMutex.withLock {
+            val token = session.currentToken()
+            if (token.isNullOrBlank()) {
+                return@withLock EventSyncStatusOutcome.SignedOut
+            }
+            val requestedIds = eventIds.distinct()
+            if (requestedIds.isEmpty()) {
+                return@withLock EventSyncStatusOutcome.Success(serverTime = 0L, statuses = emptyMap())
+            }
+            runCatching {
+                var serverTime = 0L
+                val serverVersions = mutableMapOf<String, Long>()
+                val localVersions = mutableMapOf<String, Long>()
+                for (chunk in requestedIds.chunked(STATUS_IDS_CHUNK_SIZE)) {
+                    val meta = api.eventSyncMeta(
+                        authorization = "Bearer $token",
+                        body = EventMetaRequest(ids = chunk),
+                    )
+                    serverTime = maxOf(serverTime, meta.serverTime)
+                    meta.events.forEach { serverVersions[it.id] = it.updatedAtEpochMillis }
+                    dataSource.getEventsByIds(chunk).forEach {
+                        localVersions[it.id] = it.updatedAtEpochMillis
+                    }
+                }
+                if (serverTime > 0L) {
+                    session.clockOffsetMillis = serverTime - System.currentTimeMillis()
+                }
+                val statuses = requestedIds.associateWith { id ->
+                    val localVersion = localVersions[id]
+                    val serverVersion = serverVersions[id]
+                    localVersion != null && serverVersion != null && serverVersion >= localVersion
+                }
+                EventSyncStatusOutcome.Success(
+                    serverTime = serverTime,
+                    statuses = statuses,
+                )
+            }.fold(
+                onSuccess = { it },
+                onFailure = { exception ->
+                    if (exception is CancellationException) throw exception
+                    EventSyncStatusOutcome.Failure(exception.toSyncError())
+                },
+            )
         }
     }
 
@@ -153,21 +221,7 @@ class SyncManager(
                         fetchIds = fetchIds,
                     ),
                 )
-                val now = System.currentTimeMillis()
-                session.clockOffsetMillis = response.serverTime - now
-                if (response.habits.isNotEmpty()) {
-                    dataSource.upsertHabits(response.habits.map { it.toEntity() })
-                }
-                if (response.events.isNotEmpty()) {
-                    dataSource.upsertEvents(response.events.map { it.toEntity() })
-                }
-                if (response.dayEvents.isNotEmpty()) {
-                    dataSource.upsertDayEvents(response.dayEvents.map { it.toEntity() })
-                }
-                session.saveSyncState(
-                    watermark = response.serverTime,
-                    lastSyncAtEpochMillis = now,
-                )
+                applySyncResponse(response)
                 session.saveLastReconcileAt(response.serverTime)
                 SyncOutcome.Success(
                     pulledHabits = response.habits.size,
@@ -178,6 +232,24 @@ class SyncManager(
                 SyncOutcome.Failure(exception.toSyncError())
             }
         }
+    }
+
+    private suspend fun applySyncResponse(response: SyncResponse) {
+        val now = System.currentTimeMillis()
+        session.clockOffsetMillis = response.serverTime - now
+        if (response.habits.isNotEmpty()) {
+            dataSource.upsertHabits(response.habits.map { it.toEntity() })
+        }
+        if (response.events.isNotEmpty()) {
+            dataSource.upsertEvents(response.events.map { it.toEntity() })
+        }
+        if (response.dayEvents.isNotEmpty()) {
+            dataSource.upsertDayEvents(response.dayEvents.map { it.toEntity() })
+        }
+        session.saveSyncState(
+            watermark = response.serverTime,
+            lastSyncAtEpochMillis = now,
+        )
     }
 
     private fun com.pulse.checkin.data.db.entity.HabitEntity.shouldUpload(server: Map<String, Long>): Boolean =

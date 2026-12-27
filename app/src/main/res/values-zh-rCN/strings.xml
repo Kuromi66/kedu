@@ -264,4 +264,21 @@
     <string name="habit_icon_category_growth">学习与成长</string>
     <string name="habit_icon_category_life">生活与日常</string>
     <string name="habit_icon_category_social">社交与工作</string>
+
+    <string name="sync_records_entry">同步记录</string>
+    <string name="sync_records_entry_desc">查看打卡记录同步状态，支持按需单条同步</string>
+    <string name="sync_records_title">同步记录</string>
+    <string name="sync_records_filter_all">全部</string>
+    <string name="sync_records_status_synced">已同步</string>
+    <string name="sync_records_status_unsynced">未同步</string>
+    <string name="sync_records_sync_action">同步</string>
+    <string name="sync_records_empty">暂无打卡记录</string>
+    <string name="sync_records_signed_out">请先登录后查看同步状态</string>
+    <string name="sync_records_retry">重试</string>
+    <string name="sync_records_refresh">刷新</string>
+    <string name="sync_records_prev_page">上一页</string>
+    <string name="sync_records_next_page">下一页</string>
+    <string name="sync_records_page_indicator">第 %1$d / %2$d 页</string>
+    <string name="sync_records_summary">已同步 %1$d 条 · 未同步 %2$d 条</string>
+    <string name="records_and_notifications">记录与通知</string>
 </resources>

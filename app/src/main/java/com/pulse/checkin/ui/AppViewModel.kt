@@ -10,6 +10,7 @@ import com.pulse.checkin.AppContainer
 import com.pulse.checkin.data.backup.BackupManager
 import com.pulse.checkin.data.backup.BackupSummary
 import com.pulse.checkin.data.backup.CsvExportManager
+import com.pulse.checkin.data.cloud.EventSyncStatusOutcome
 import com.pulse.checkin.data.cloud.Session
 import com.pulse.checkin.data.cloud.SyncClock
 import com.pulse.checkin.data.cloud.SyncError
@@ -95,6 +96,16 @@ data class SyncUiState(
     val authError: SyncError? = null,
 )
 
+data class SyncRecordsUiState(
+    val isLoading: Boolean = false,
+    val isSignedOut: Boolean = false,
+    val hasLoaded: Boolean = false,
+    val statuses: Map<String, Boolean> = emptyMap(),
+    val syncingEventIds: Set<String> = emptySet(),
+    val error: SyncError? = null,
+    val serverTime: Long? = null,
+)
+
 enum class UpdateCheckMessage {
     LATEST,
     FAILED,
@@ -145,6 +156,7 @@ data class AppUiState(
     val selectedStatsHabitId: String? = null,
     val preferences: UserPreferences = UserPreferences(),
     val habits: List<Habit> = emptyList(),
+    val events: List<CheckInEvent> = emptyList(),
     val archivedHabits: List<Habit> = emptyList(),
     val dayEvents: List<DayEvent> = emptyList(),
     val todaySnapshot: TodaySnapshot = TodaySnapshot.Empty,
@@ -191,10 +203,13 @@ class AppViewModel(
     private val selectedStatsHabitId = MutableStateFlow<String?>(null)
     private val currentDate = MutableStateFlow(LocalDate.now())
     private val syncUiStateInternal = MutableStateFlow(SyncUiState())
+    private val syncRecordsUiStateInternal = MutableStateFlow(SyncRecordsUiState())
     private val updateUiStateInternal = MutableStateFlow(UpdateUiState())
     private var syncJob: Job? = null
+    private var syncStatusJob: Job? = null
 
     val syncUiState: StateFlow<SyncUiState> = syncUiStateInternal
+    val syncRecordsUiState: StateFlow<SyncRecordsUiState> = syncRecordsUiStateInternal
     val updateUiState: StateFlow<UpdateUiState> = updateUiStateInternal
 
     init {
@@ -281,6 +296,7 @@ class AppViewModel(
             selectedStatsHabitId = effectiveStatsHabitId,
             preferences = base.preferences,
             habits = base.habits,
+            events = base.events,
             archivedHabits = base.archivedHabits,
             dayEvents = base.dayEvents,
             todaySnapshot = statsCalculator.buildTodaySnapshot(base.habits, base.events, today),
@@ -559,6 +575,8 @@ class AppViewModel(
                     lastSyncAtEpochMillis = null,
                 )
             }
+            syncStatusJob?.cancel()
+            syncRecordsUiStateInternal.value = SyncRecordsUiState()
             selectedHistoryHabitId.value = null
             selectedStatsHabitId.value = null
         }
@@ -567,6 +585,103 @@ class AppViewModel(
     fun syncNow() {
         viewModelScope.launch {
             runSyncInternal()
+        }
+    }
+
+    fun refreshSyncRecordStatuses(eventIds: List<String>) {
+        syncStatusJob?.cancel()
+        syncStatusJob = viewModelScope.launch {
+            loadSyncRecordStatusesInternal(eventIds)
+        }
+    }
+
+    fun syncEventRecord(eventId: String) {
+        viewModelScope.launch {
+            if (eventId in syncRecordsUiStateInternal.value.syncingEventIds) return@launch
+            syncRecordsUiStateInternal.update {
+                it.copy(syncingEventIds = it.syncingEventIds + eventId, error = null)
+            }
+            when (val outcome = syncManager.syncEvent(eventId)) {
+                is SyncOutcome.Success -> {
+                    syncRecordsUiStateInternal.update {
+                        it.copy(
+                            syncingEventIds = it.syncingEventIds - eventId,
+                            statuses = it.statuses + (eventId to true),
+                        )
+                    }
+                    reminderScheduler.syncAll(habitRepository.getActiveReminderHabits())
+                    dayEventReminderScheduler.syncAll(
+                        dayEventRepository.getActiveReminderDayEvents(),
+                    )
+                    refreshSingleEventStatusInternal(eventId)
+                }
+                is SyncOutcome.Failure -> syncRecordsUiStateInternal.update {
+                    it.copy(
+                        syncingEventIds = it.syncingEventIds - eventId,
+                        error = outcome.error,
+                    )
+                }
+                SyncOutcome.SignedOut -> syncRecordsUiStateInternal.update {
+                    it.copy(
+                        syncingEventIds = it.syncingEventIds - eventId,
+                        isSignedOut = true,
+                        statuses = emptyMap(),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshSingleEventStatusInternal(eventId: String) {
+        when (val outcome = syncManager.fetchEventSyncStatuses(listOf(eventId))) {
+            EventSyncStatusOutcome.SignedOut -> syncRecordsUiStateInternal.update {
+                it.copy(
+                    isLoading = false,
+                    isSignedOut = true,
+                    hasLoaded = false,
+                    statuses = emptyMap(),
+                )
+            }
+            is EventSyncStatusOutcome.Success -> syncRecordsUiStateInternal.update {
+                it.copy(
+                    isSignedOut = false,
+                    statuses = it.statuses + outcome.statuses,
+                    serverTime = outcome.serverTime,
+                )
+            }
+            is EventSyncStatusOutcome.Failure -> Unit
+        }
+    }
+
+    private suspend fun loadSyncRecordStatusesInternal(eventIds: List<String>) {
+        syncRecordsUiStateInternal.update { it.copy(isLoading = true, error = null) }
+        when (val outcome = syncManager.fetchEventSyncStatuses(eventIds)) {
+            EventSyncStatusOutcome.SignedOut -> syncRecordsUiStateInternal.update {
+                it.copy(
+                    isLoading = false,
+                    isSignedOut = true,
+                    hasLoaded = false,
+                    statuses = emptyMap(),
+                    error = null,
+                )
+            }
+            is EventSyncStatusOutcome.Success -> syncRecordsUiStateInternal.update {
+                it.copy(
+                    isLoading = false,
+                    isSignedOut = false,
+                    hasLoaded = true,
+                    statuses = outcome.statuses,
+                    error = null,
+                    serverTime = outcome.serverTime,
+                )
+            }
+            is EventSyncStatusOutcome.Failure -> syncRecordsUiStateInternal.update {
+                it.copy(
+                    isLoading = false,
+                    isSignedOut = false,
+                    error = outcome.error,
+                )
+            }
         }
     }
 

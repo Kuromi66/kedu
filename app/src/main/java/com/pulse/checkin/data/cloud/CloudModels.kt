@@ -105,6 +105,18 @@ data class MetaResponse(
     val dayEvents: List<RecordMeta> = emptyList(),
 )
 
+// 同步记录页按 id 集合查询打卡记录状态摘要
+@Serializable
+data class EventMetaRequest(
+    val ids: List<String>,
+)
+
+@Serializable
+data class EventMetaResponse(
+    val serverTime: Long,
+    val events: List<RecordMeta> = emptyList(),
+)
+
 data class Session(
     val token: String,
     val userId: String,
@@ -129,4 +141,13 @@ sealed interface SyncOutcome {
         val pulledDayEvents: Int = 0,
     ) : SyncOutcome
     data class Failure(val error: SyncError) : SyncOutcome
+}
+
+sealed interface EventSyncStatusOutcome {
+    data object SignedOut : EventSyncStatusOutcome
+    data class Success(
+        val serverTime: Long,
+        val statuses: Map<String, Boolean>,
+    ) : EventSyncStatusOutcome
+    data class Failure(val error: SyncError) : EventSyncStatusOutcome
 }
