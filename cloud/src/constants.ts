@@ -35,9 +35,9 @@ export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // 应用版本清单：每次发版时更新这里，并随 Worker 一起部署。
 // 客户端「检查更新」读取该清单，versionCode 大于当前版本即提示更新。
 export const VERSION_MANIFEST = {
-  versionCode: 15,
-  versionName: '1.7.1',
+  versionCode: 16,
+  versionName: '1.7.2',
   notes:
-    '云同步性能与稳定性优化：日常同步改为只上传增量记录；新增定时对帐（每 12 小时与进入前台时按版本双向补全，时钟漂移也稳）；同步请求体 gzip 压缩；服务端批量写入；修复首条重要日期因默认字段缺失被静默丢弃的问题；登录自动清理过期与超量会话。',
-  url: 'https://github.com/Kuromi66/kedu/releases/tag/v1.7.1',
+    '新增同步记录页：支持分页查看打卡记录同步状态，按习惯筛选、按天分组，并可对未同步记录单条手动同步；设置页整合已归档习惯、同步记录与通知入口；修复云端批量写入超过 D1 绑定参数上限导致同步提示未知错误的问题；修复农历日期换算年份偏移导致倒计时异常的问题。',
+  url: 'https://github.com/Kuromi66/kedu/releases/tag/v1.7.2',
 };

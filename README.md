@@ -2,7 +2,7 @@
 
 刻度是一款本地优先的 Android 习惯打卡应用，面向“可多次打卡、可回看趋势、可离线使用”的日常记录场景。项目基于 Kotlin 与 Jetpack Compose 开发，数据默认保存在本机，登录账号后可通过云端在多个设备间同步习惯与打卡记录。
 
-当前仓库对应版本为 `v1.7.1`，已经支持正式包签名构建、历史补卡、本地通知提醒、数据导入导出、账号登录与多设备云同步、重要日期（纪念日/倒计时/按月循环/提前提醒）、归档习惯管理、打卡时间编辑、CSV 导出、桌面小组件、检查更新、中英文切换，以及今日 / 历史 / 统计 / 设置四个主要页面。
+当前仓库对应版本为 `v1.7.2`，已经支持正式包签名构建、历史补卡、本地通知提醒、数据导入导出、账号登录与多设备云同步、同步记录查看、重要日期（纪念日/倒计时/按月循环/提前提醒）、归档习惯管理、打卡时间编辑、CSV 导出、桌面小组件、检查更新、中英文切换，以及今日 / 历史 / 统计 / 设置四个主要页面。
 
 后续功能规划见 [docs/TODO.md](./docs/TODO.md)（带编号与优先级的需求清单）。
 
@@ -73,6 +73,7 @@
 
 - 支持邮箱账号注册 / 登录 / 登出，登录后习惯与打卡记录跨设备同步
 - 支持手动触发同步并显示上次同步时间
+- 支持同步记录页：分页按天查看打卡记录同步状态，可按习惯筛选，未同步记录支持单条手动同步
 - 支持检查更新：手动检查弹窗展示发布说明并跳转下载，启动与每日后台检查发现新版本时推送通知
 - 退出登录有二次确认，登录 / 注册时有等待动画
 - 支持浅色 / 深色 / 跟随系统主题
@@ -179,6 +180,7 @@ app/src/main/java/com/pulse/checkin
 │   │   ├── HistoryScreen.kt       # 历史页与月历
 │   │   ├── StatsScreen.kt         # 统计页
 │   │   ├── SettingsScreen.kt      # 设置页
+│   │   ├── SyncRecordsScreen.kt   # 同步记录页
 │   │   └── DayEventsScreen.kt     # 重要日期页
 │   ├── theme
 │   │   ├── Theme.kt               # 主题入口
@@ -260,7 +262,7 @@ PULSE_API_BASE_URL=https://sync.kon123.click
 每次发布新版本按以下顺序执行：
 
 1. 升级版本号：修改 `app/build.gradle.kts` 的 `versionCode` / `versionName`
-2. 更新版本清单：修改 `cloud/src/index.ts` 顶部的 `VERSION_MANIFEST`（versionCode、versionName、发布说明、下载页 URL）
+2. 更新版本清单：修改 `cloud/src/constants.ts` 中的 `VERSION_MANIFEST`（versionCode、versionName、发布说明、下载页 URL）
 3. 部署后端：`cd cloud && npm run deploy`
 4. 构建发布：执行 `assembleRelease` 与 `bundleRelease`，把 APK / AAB 上传到 GitHub Release（tag 与版本号一致）
 
@@ -334,8 +336,8 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ### 当前版本
 
-- `versionCode = 15`
-- `versionName = "1.7.1"`
+- `versionCode = 16`
+- `versionName = "1.7.2"`
 
 ### 构建配置
 
@@ -422,7 +424,14 @@ app/build/outputs/bundle/release/app-release.aab
 
 ## 更新记录
 
-### v1.7.1（当前）
+### v1.7.2（当前）
+
+- 新增同步记录页：支持分页按天查看打卡记录同步状态，可按习惯筛选，并对未同步记录单条手动同步
+- 设置页整合已归档习惯、同步记录与通知入口，并统一卡片样式
+- 修复云端批量写入超过 D1 绑定参数上限，导致同步提示未知错误但数据已部分写入的问题
+- 修复农历日期换算年份偏移导致倒计时显示异常，以及跨年农历月份查找错误
+
+### v1.7.1
 
 - 云同步性能优化：日常同步改为只上传增量记录；同步请求体 gzip 压缩；服务端批量写入，显著降低同步耗时
 - 新增对帐机制：每 12 小时后台任务与进入前台时，按 id+版本双向比对补全，时钟漂移也能兜底纠偏
